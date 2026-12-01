@@ -1,6 +1,6 @@
 'use strict';
-// The level map of the puzzle page: puzzle/levels.js is what scripts/build-puzzle-levels.cjs builds (80 levels in 8
-// chapters, 10 puzzles each, easy first, no puzzle in two levels, each chapter from its group of piece sets), and
+// The level map of the puzzle page: puzzle/levels.js is what scripts/build-puzzle-levels.cjs builds (90 levels in 9
+// chapters, the last one mate in 5, 10 puzzles each, easy first, no puzzle in two levels, each chapter from its group of piece sets), and
 // puzzle/progress.js gives the stars, the order levels open in, the title and the stored progress.
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const root = path.join(__dirname, '..');
@@ -9,8 +9,10 @@ const B = require('../scripts/build-puzzle-levels.cjs');
 
 // ---- The levels ----
 assert.deepEqual(JSON.parse(JSON.stringify(B.build().levels)), LEVELS.levels, 'puzzle/levels.js is what the build script makes (rerun it)');
-assert.equal(LEVELS.levels.length, 80, '80 levels');
-assert.equal(LEVELS.chapters.length, 8, 'in 8 chapters');
+assert.equal(LEVELS.levels.length, 90, '90 levels');
+assert.equal(LEVELS.chapters.length, 9, 'in 9 chapters');
+assert.equal(LEVELS.chapters[8].title, 'รุกจนใน 5 ตา (ยากที่สุด)', 'chapter 9 is mate in 5, the hardest');
+assert.equal(LEVELS.ranks[9].name, 'จอมรุกจน', 'chapter 9 gives the last title');
 assert.equal(LEVELS.perChapter, 10);
 assert.equal(LEVELS.ranks.length, LEVELS.chapters.length + 1, 'a title to begin with and one for each chapter');
 const sets = Object.fromEntries(DATA.sets.map(s => [s.id, s])), seen = new Set();
@@ -36,8 +38,14 @@ LEVELS.levels.forEach((lv, k) => {
     else assert(!B.KHON_PAWN.includes(id), where + ': the khon and promoted pawn sets only in chapter 8, so levels 1-70 stay as they were');
     if (ch === 0 || ch === 2) assert.equal(mate, 1, where + ': chapters 1 and 3 are mate in 1');
     if (ch === 1 || ch === 3) assert(mate > 1, where + ': chapters 2 and 4 are mate in 2–3');
+    if (ch === 8) assert.equal(mate, 5, where + ': chapter 9 is mate in 5');
+    else assert(mate <= 3, where + ': mate in 5 only in chapter 9, so levels 1-80 stay as they were');
   }
 });
+// Chapter 9 holds all 100 mate-in-5 puzzles, each level mixing piece sets.
+const ch9 = LEVELS.levels.filter(l => l.chapter === 8);
+assert.equal(new Set(ch9.flatMap(l => l.slots.map(x => x.join(':')))).size, 100, 'chapter 9: all 100 mate-in-5 puzzles, none twice');
+assert(ch9.slice(0, 8).every(l => new Set(l.slots.map(x => x[0])).size >= 4), 'chapter 9: each level mixes piece sets');
 // Rook, met and promoted pawn against a rook (met often in real games) has more levels than any other one-piece set.
 const per = id => LEVELS.levels.flatMap(l => l.slots).filter(x => x[0] === id).length;
 const one = DATA.sets.filter(s => s.defend.length === 1).map(s => s.id);
@@ -92,11 +100,14 @@ assert.deepEqual(P.load(mem), { stars: {} }, 'reset starts again at level 1');
 const broken = { getItem() { throw Error('blocked'); }, setItem() { throw Error('blocked'); } };
 assert.deepEqual(P.load(broken), { stars: {} }, 'blocked storage still plays');
 assert.equal(P.save(s, broken), false);
-// Endless levels past 80 open in turn too.
+// Chapter 9 opens after chapter 8; endless levels past 90 open in turn too.
 const all = { stars: {} };
 for (let n = 1; n <= 80; n++) all.stars[n] = 1;
-assert.equal(P.current(all), 81);
-assert.equal(P.rank(all, LEVELS).name, LEVELS.ranks[8].name, 'all eight chapters: the last title');
+assert.equal(P.rank(all, LEVELS).name, LEVELS.ranks[8].name, 'eight chapters: the eighth title');
+assert(P.open(all, 81) && !P.open(all, 82), 'chapter 9 opens after chapter 8');
+for (let n = 81; n <= 90; n++) all.stars[n] = 1;
+assert.equal(P.current(all), 91);
+assert.equal(P.rank(all, LEVELS).name, LEVELS.ranks[9].name, 'all nine chapters: the last title');
 
 // ---- The page ----
 const html = fs.readFileSync(path.join(root, 'puzzle', 'index.html'), 'utf8'), js = fs.readFileSync(path.join(root, 'puzzle', 'puzzle.js'), 'utf8');

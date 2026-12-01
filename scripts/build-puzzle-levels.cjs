@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Builds puzzle/levels.js, the level map of the puzzle page (puzzle/): 80 levels in 8 chapters, each level a set of 10
+// Builds puzzle/levels.js, the level map of the puzzle page (puzzle/): 90 levels in 9 chapters, each level a set of 10
 // puzzles from puzzle/sets.js, from easy to hard. A level always holds the same puzzles (so stars are fair to replay)
-// and no puzzle is in two levels. After level 80 the page makes endless levels at random from every set.
+// and no puzzle is in two levels. After level 90 the page makes endless levels at random from every set.
 //   node scripts/build-puzzle-levels.cjs
 'use strict';
 const fs = require('fs'), path = require('path');
@@ -16,8 +16,10 @@ const CORNER = ['pp', 'fff-c', 'fff-x', 'nff-c', 'nff-x', 'nff2', 'nnf-c', 'nnf-
 // Chapter 8: the khon and a promoted pawn, in front of or behind the khon.
 const KHON_PAWN = ['sf-fc', 'sf-fx', 'sf-bc', 'sf-bx'];
 const ALL = DATA.sets.map(s => s.id).filter(id => !CORNER.includes(id) && !KHON_PAWN.includes(id));
-// A level: its sets and how many puzzles of each mate count [in 1, in 2, in 3].
-const L = (sets, m1, m2, m3) => ({ sets, want: [m1, m2, m3] });
+// Chapter 9, the hardest: mate in 5 from every set that has those puzzles, mixed in each level.
+const MATE5 = DATA.sets.filter(s => s.count[5]).map(s => s.id);
+// A level: its sets and how many puzzles of each mate count [in 1, in 2, in 3, (in 4), in 5].
+const L = (sets, m1, m2, m3, m5) => ({ sets, want: m5 ? [m1, m2, m3, 0, m5] : [m1, m2, m3] });
 const ROOK_MET = ['rmf-r', 'rm-r', 'r-r']; // the rook endings met most in real games (rook, met and promoted pawn against a rook most)
 const CHAPTERS = [
   { title: 'ไล่ขุนตัวเดียว', sub: 'จนใน 1 ตา', levels: [
@@ -47,14 +49,16 @@ const CHAPTERS = [
   { title: 'โคนกับเบี้ยหงาย', sub: 'ไล่หน้าโคนและหลังโคน', levels: [
     L(['sf-fc', 'sf-fx'], 10, 0, 0), L(['sf-bc', 'sf-bx'], 10, 0, 0), L(['sf-fc', 'sf-fx'], 0, 10, 0), L(['sf-bc', 'sf-bx'], 0, 10, 0),
     L(['sf-fc', 'sf-fx'], 0, 0, 10), L(['sf-bc', 'sf-bx'], 0, 0, 10), L(KHON_PAWN, 5, 5, 0), L(['sf-fc', 'sf-fx'], 0, 5, 5),
-    L(KHON_PAWN, 0, 6, 4), L(KHON_PAWN, 0, 4, 6)] }
+    L(KHON_PAWN, 0, 6, 4), L(KHON_PAWN, 0, 4, 6)] },
+  { title: 'รุกจนใน 5 ตา (ยากที่สุด)', sub: 'คละรูปหมาก', levels: Array.from({ length: 10 }, () => L(MATE5, 0, 0, 0, 10)) }
 ];
 // The title a learner holds: the first before any chapter is done, then one more for each chapter, with the piece
 // that stands beside the end of that chapter on the map.
 const RANKS = [
   { name: 'เบี้ยน้อย', piece: 'pawn' }, { name: 'เบี้ยหงาย', piece: 'promoted' }, { name: 'โคนกล้า', piece: 'khon' },
   { name: 'ม้าเร็ว', piece: 'knight' }, { name: 'เรือใหญ่', piece: 'rook' }, { name: 'ขุนพล', piece: 'met' }, { name: 'จอมทัพ', piece: 'king' },
-  { name: 'เซียนหมากรุก', piece: 'king' }, { name: 'ปรมาจารย์', piece: 'khon' }
+  { name: 'เซียนหมากรุก', piece: 'king' }, { name: 'ปรมาจารย์', piece: 'khon' },
+  { name: 'จอมรุกจน', piece: 'rook' }
 ];
 
 function seeded(text) {
@@ -105,4 +109,4 @@ if (require.main === module) {
   const body = write(out);
   console.log('puzzle/levels.js: ' + out.levels.length + ' levels in ' + out.chapters.length + ' chapters (' + Math.round(body.length / 1024) + ' KB)');
 }
-module.exports = { build, CHAPTERS, RANKS, CORNER, KHON_PAWN };
+module.exports = { build, CHAPTERS, RANKS, CORNER, KHON_PAWN, MATE5 };
