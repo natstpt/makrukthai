@@ -1,7 +1,7 @@
 /* The rules of the puzzle page (puzzle/index.html), apart from the screen, so tests can run them in Node:
  * - plan() and fill(): which 10 puzzles a set holds for the chosen mate counts and piece sets;
  * - step(): is a move right? Any move in the solution tree is (every move that mates as fast as the book one, or
- *   faster), with the defence the tree keeps;
+ *   faster), with the defence the tree keeps (one of them at random where a mate-in-5 tree keeps several);
  * - refute(): after a wrong move, the defence that shows why it is wrong, and the reason in words. */
 (function (root, factory) {
   var api = factory(typeof module === 'object' && module.exports ? require('../makruk-rules.js') : root.MakrukRules);
@@ -23,8 +23,10 @@
 
   // How many puzzles of each mate count a set of 10 holds: 1 → 4, 2 → 4, 3 → 2 with all three chosen (easy first),
   // otherwise shared out as evenly as they go, the smaller counts first.
-  function shares(mates) {
+  // want: the counts asked for instead (in the order of the sorted mate counts), as the endless levels do.
+  function shares(mates, want) {
     mates = mates.slice().sort();
+    if (want && want.length === mates.length) return want.slice();
     if (mates.join() === '1,2,3') return [4, 4, 2];
     var base = Math.floor(SIZE / mates.length), extra = SIZE % mates.length;
     return mates.map(function (_, i) { return base + (i < extra ? 1 : 0); });
@@ -55,7 +57,7 @@
       used.push(pick);
       return pick;
     }
-    var want = shares(mates), out = [];
+    var want = shares(mates, filters.want), out = [];
     mates.forEach(function (n, i) { for (var k = 0; k < want[i]; k++) { var p = draw(n); if (p) out.push(p); } });
     for (var guard = 0; out.length < SIZE && guard < SIZE; guard++) {
       var more = null;
@@ -82,11 +84,14 @@
 
   // The learner's move in a tree node: {ok: false} if it is not one of the tree's moves, else {ok: true, mate: true}
   // when it mates, or {ok: true, reply: {from, to}, node: next node}.
-  function step(node, move) {
+  // In a mate-in-5 tree, r and n may be lists of equally long defences: random() (Math.random) picks one.
+  function step(node, move, random) {
     var hit = node && node[moveKey(move)];
     if (!hit) return { ok: false };
     if (hit === '#') return { ok: true, mate: true };
-    return { ok: true, reply: fromKey(hit.r), node: hit.n };
+    if (!Array.isArray(hit.r)) return { ok: true, reply: fromKey(hit.r), node: hit.n };
+    var k = Math.floor((random || Math.random)() * hit.r.length);
+    return { ok: true, reply: fromKey(hit.r[k]), node: hit.n[k] };
   }
   // The book line from a node: [{from, to}, ...], the attacker's moves and the replies in turn, ending in mate.
   function line(node) {
@@ -96,29 +101,38 @@
       if (!key) break;
       out.push(fromKey(key));
       if (node[key] === '#') break;
-      out.push(fromKey(node[key].r));
-      node = node[key].n;
+      var many = Array.isArray(node[key].r);
+      out.push(fromKey(many ? node[key].r[0] : node[key].r));
+      node = many ? node[key].n[0] : node[key].n;
     }
     return out;
   }
 
-  // Can side (to move) mate within n of its moves?
-  function wins(ps, side, n) {
+  // Can side (to move) mate within n of its moves? memo (optional) keeps the answers of one search: a wrong move in a
+  // mate-in-5 puzzle asks about 4 moves deep, too slow without it.
+  function posKey(ps, side, n) {
+    return side[0] + n + ps.map(function (p) { return p.side[0] + p.piece + p.at.r + p.at.c; }).sort().join();
+  }
+  function wins(ps, side, n, memo) {
     if (n <= 0) return false;
-    return R.legalMoves(ps, side).some(function (m) {
+    var k = memo && posKey(ps, side, n);
+    if (memo && memo.has(k)) return memo.get(k);
+    var result = R.legalMoves(ps, side).some(function (m) {
       var after = R.applyMove(ps, m.from, m.to), st = R.gameStatus(after, other(side)).state;
       if (st === 'checkmate') return true;
       if (st !== 'playing' || n <= 1) return false;
-      return R.legalMoves(after, other(side)).every(function (r) { return wins(R.applyMove(after, r.from, r.to), side, n - 1); });
+      return R.legalMoves(after, other(side)).every(function (r) { return wins(R.applyMove(after, r.from, r.to), side, n - 1, memo); });
     });
+    if (memo) memo.set(k, result);
+    return result;
   }
   // After a wrong move by side with `left` moves of the puzzle still to play (this one included): the defence and the
   // reason. {reply: {from, to} | null, kind: 'stalemate' | 'capture' | 'escape', text}.
   function refute(after, side, left) {
     var def = other(side), st = R.gameStatus(after, def).state;
     if (st === 'stalemate') return { reply: null, kind: 'stalemate', text: 'อับแล้ว! ขุน' + sideName(def) + 'ไม่มีที่เดิน เกมเสมอ' };
-    var moves = R.legalMoves(after, def), later = left - 1;
-    var holds = function (m) { return !wins(R.applyMove(after, m.from, m.to), side, later); };
+    var moves = R.legalMoves(after, def), later = left - 1, memo = new Map();
+    var holds = function (m) { return !wins(R.applyMove(after, m.from, m.to), side, later, memo); };
     var taken = function (m) { var p = after.find(function (x) { return x.at.r === m.to.r && x.at.c === m.to.c; }); return p && p.side === side ? p : null; };
     var captures = moves.filter(taken).sort(function (a, b) { return WORTH[taken(b).piece] - WORTH[taken(a).piece]; });
     for (var i = 0; i < captures.length; i++) {
@@ -130,7 +144,8 @@
       var ka = a.from.r === king.at.r && a.from.c === king.at.c, kb = b.from.r === king.at.r && b.from.c === king.at.c;
       return kb - ka;
     });
-    var reply = order.filter(holds)[0] || order[0];
+    // The first reply that holds (find, not filter: each check searches up to 4 moves deep in a mate in 5).
+    var reply = order.find(holds) || order[0];
     var text = left <= 1 ? 'ยังไม่จน ขุน' + sideName(def) + 'ยังเดินหนีได้' : 'ขุน' + sideName(def) + 'หนีได้ จนไม่ทันใน ' + left + ' ตาแล้ว';
     return { reply: reply, kind: 'escape', text: text };
   }

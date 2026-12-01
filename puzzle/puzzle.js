@@ -1,9 +1,10 @@
-/* The puzzle page (https://natstpt.github.io/makrukthai/puzzle): sets of 10 mate-in-1/2/3 puzzles from
+/* The puzzle page (https://natstpt.github.io/makrukthai/puzzle): sets of 10 mate-in-1/2/3 (and 5) puzzles from
  * puzzle/sets.js and puzzle/sets/<id>.json (scripts/build-mate-puzzles.cjs; only the files of the sets a round uses are
  * fetched), laid out like a phone puzzle app: the guide says whose move
  * it is and what to find, the board, a clock and progress, and the tools along the bottom.
- * The page opens on the level map (puzzle/levels.js, scripts/build-puzzle-levels.cjs): 80 levels in 8 chapters, then
- * endless ones, each a set of 10; stars, LV and the learner's title are kept on this device by puzzle/progress.js.
+ * The page opens on the level map (puzzle/levels.js, scripts/build-puzzle-levels.cjs): 90 levels in 9 chapters, then
+ * endless ones (2 of each 10 a mate in 5), each a set of 10; stars, LV and the learner's title are kept on this device
+ * by puzzle/progress.js.
  * The settings (the gear, for teachers) pick the mate counts and piece sets of free practice, which counts no level;
  * they are not remembered. */
 (function () {
@@ -22,6 +23,8 @@
   var filters = { mates: [1, 2, 3], sets: DATA.sets.filter(function (s) { return s.on; }).map(function (s) { return s.id; }) };
   var session = null, cur = null, timer = null, busy = 0, files = {}, round = 0;
   var LEVELS = window.MakrukPuzzleLevels, P = window.MakrukPuzzleProgress, progress = P.load();
+  // Endless levels (past the map): puzzles of mate in 1, 2, 3 and 5.
+  var ENDLESS = [2, 3, 3, 2];
   var MAP_LEVELS = LEVELS.levels.length, ALL_SETS = DATA.sets.map(function (s) { return s.id; });
   // Music and sound effects, shared with the AI and lesson pages (presentation.js; on or off is remembered there).
   var sound = window.MakrukPresentation ? window.MakrukPresentation.create({ board: $('board'), wrap: $('boardWrap') }) : null;
@@ -48,7 +51,7 @@
   function slotsFor(spec) {
     if (spec.free) return C.plan(DATA, filters);
     if (spec.level <= MAP_LEVELS) return LEVELS.levels[spec.level - 1].slots.map(function (x) { return { set: x[0], mate: x[1], i: x[2] }; });
-    return C.plan(DATA, { mates: [1, 2, 3], sets: ALL_SETS });
+    return C.plan(DATA, { mates: [1, 2, 3, 5], sets: ALL_SETS, want: ENDLESS });
   }
   // back: a puzzle left for the analysis page (see analyse), to come back to as it was.
   function newSession(spec, back) {
@@ -160,21 +163,27 @@
   function wrongMove(before, after, move) {
     resetMarks();
     cur.failed = true; settle('miss');
-    var why = C.refute(after, cur.side, cur.left);
     cur.phase = 'wrong'; cur.wrong = { before: before, move: move, after: after };
     cur.pieces = after; render();
-    say(MARK.bad + 'ยังไม่ใช่', why.text);
+    // The wrong move shows at once; the reason comes after a moment (in a mate in 5 it searches up to 4 moves deep).
+    say(MARK.bad + 'ยังไม่ใช่', cur.left > 3 ? 'รอดูฝ่าย' + C.sideName(C.other(cur.side)) + 'ตอบนะ…' : '');
     resultSound('failure');
-    if (!why.reply) return;
+    var at = cur, began = Date.now();
     busy++;
     setTimeout(function () {
-      busy--;
-      if (!cur || cur.phase !== 'wrong') return;
-      cur.reply = why.reply;
-      cur.pieces = R.applyMove(after, why.reply.from, why.reply.to);
-      moveSound(why.reply, cur.pieces, C.other(cur.side));
-      render();
-    }, REPLY_DELAY);
+      if (cur !== at || cur.phase !== 'wrong') { busy--; return; }
+      var why = C.refute(after, cur.side, cur.left);
+      say(MARK.bad + 'ยังไม่ใช่', why.text);
+      if (!why.reply) { busy--; render(); return; }
+      setTimeout(function () {
+        busy--;
+        if (cur !== at || cur.phase !== 'wrong') return;
+        cur.reply = why.reply;
+        cur.pieces = R.applyMove(after, why.reply.from, why.reply.to);
+        moveSound(why.reply, cur.pieces, C.other(cur.side));
+        render();
+      }, Math.max(0, REPLY_DELAY - (Date.now() - began)));
+    }, 60);
   }
   function retry() {
     if (!cur.wrong) return;
@@ -660,8 +669,8 @@
   }
   function toggle(list, v) { var i = list.indexOf(v); if (i >= 0) list.splice(i, 1); else list.push(v); }
   function renderSettings() {
-    $('mateChips').innerHTML = [1, 2, 3].map(function (n) {
-      return '<button type="button" class="chip" data-mate="' + n + '" aria-pressed="' + (draft.mates.indexOf(n) >= 0) + '">จนใน ' + n + ' ตา</button>';
+    $('mateChips').innerHTML = [1, 2, 3, 5].map(function (n) {
+      return '<button type="button" class="chip" data-mate="' + n + '" aria-pressed="' + (draft.mates.indexOf(n) >= 0) + '">จนใน ' + n + ' ตา' + (n === 5 ? ' (ยากที่สุด)' : '') + '</button>';
     }).join('');
     // Grouped by the defender's pieces: none (a lone king), one, two.
     $('setChips').innerHTML = GROUPS.map(function (title, g) {

@@ -9,8 +9,12 @@
 // (tablebase-local/, too big for GitHub Pages), asked through the local server (tools/makruk-tb: makruk-tb serve).
 // Only the puzzles go on the website, never those tables. The local sets also drop easy positions: no piece of either
 // side may stand attacked and unguarded, and no first move of the solution may be a capture.
+// Mate in 5 (the hardest chapter of the level map) is built apart, with --m5, for the sets in M5_SETS: exactly 5 moves,
+// the same quality rule for every set, and each defence keeps every reply that holds out longest (the page picks one
+// at random). Those puzzles sit in the same files beside the 1-3 move ones, and either build keeps the other's.
 //   node scripts/build-mate-puzzles.cjs              every set (local ones only when the local server is running)
 //   node scripts/build-mate-puzzles.cjs rr-r rmf-r   just these sets; the other files stay as they are
+//   node scripts/build-mate-puzzles.cjs --m5 [ids]   the mate-in-5 puzzles (needs the local server for its local sets)
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
@@ -21,7 +25,7 @@ const M = require('../editor-model.js');
 const root = path.join(__dirname, '..');
 const dir = path.join(root, 'tablebase');
 const out = path.join(root, 'puzzle', 'sets');
-const LOCAL = 'http://127.0.0.1:8765';
+const LOCAL = process.env.MAKRUK_TB_URL || 'http://127.0.0.1:8765'; // another port: MAKRUK_TB_URL=http://127.0.0.1:8766
 const open = f => new Uint8Array(zlib.inflateRawSync(fs.readFileSync(f)));
 
 // Piece sets: the attacker's pieces besides the king, and the defender's. `label` is shown on the page; `per` is how
@@ -83,6 +87,10 @@ const SETS = [
   { id: 'rr-rs', label: 'เรือ 2 ลำ ปะทะ เรือ + โคน', attack: ['rook', 'rook'], defend: ['rook', 'khon'], local: true, searchFirst: true }
 ];
 const PER = 30, MATES = [1, 2, 3], MAX_FIRST = 2, MIN_SET = 10;
+// Mate in 5: M5_PER puzzles from each of these sets (100 in all, lone kings and one defending piece mixed), each
+// tree at most M5_BYTES of JSON and at most M5_REPLIES equal longest defences kept at a node.
+const M5 = 5, M5_SETS = ['r', 'rn', 'rs', 'rm', 'ns', 'r-m', 'r-n', 'rn-m', 'rm-r', 'rmf-r'], M5_PER = 10, M5_BYTES = 6000, M5_REPLIES = 3;
+const COUNTS = MATES.concat(M5);
 
 function loadTables() {
   T.use(new Uint8Array(fs.readFileSync(path.join(dir, 'krk.bin'))), open(path.join(dir, 'krrk.bin')));
@@ -128,19 +136,23 @@ function createSolver() {
     return R.legalMoves(after, other(side)).every(r => wins(R.applyMove(after, r.from, r.to), side, n - 1));
   }
   function depth(ps, side, max) { for (let n = 1; n <= max; n++) if (wins(ps, side, n)) return n; return Infinity; }
-  // Every move that mates within n, each with the longest defence: {key: '#' | {r: reply, n: node}}.
-  function tree(ps, side, n) {
+  // Every move that mates within n, each with the longest defence: {key: '#' | {r: reply, n: node}}. With `many`, a
+  // node with several equally long defences keeps up to M5_REPLIES of them: {r: [replies], n: [nodes]}.
+  function tree(ps, side, n, many) {
     const node = {};
     for (const m of R.legalMoves(ps, side)) {
       const after = R.applyMove(ps, m.from, m.to);
       if (!mates(after, side, n)) continue;
       if (R.gameStatus(after, other(side)).state === 'checkmate') { node[moveKey(m)] = '#'; continue; }
-      let best = null;
+      let best = [];
       for (const r of R.legalMoves(after, other(side))) {
         const next = R.applyMove(after, r.from, r.to), left = depth(next, side, n - 1);
-        if (!best || left > best.left) best = { key: moveKey(r), next, left };
+        if (!best.length || left > best[0].left) best = [{ key: moveKey(r), next, left }];
+        else if (left === best[0].left) best.push({ key: moveKey(r), next, left });
       }
-      node[moveKey(m)] = { r: best.key, n: tree(best.next, side, best.left) };
+      if (!many || best.length === 1) { node[moveKey(m)] = { r: best[0].key, n: tree(best[0].next, side, best[0].left, many) }; continue; }
+      best = best.slice(0, M5_REPLIES);
+      node[moveKey(m)] = { r: best.map(b => b.key), n: best.map(b => tree(b.next, side, b.left, many)) };
     }
     return node;
   }
@@ -269,6 +281,30 @@ async function buildSet(set, solver, tries) {
   return puzzles.sort((a, b) => a.mate - b.mate);
 }
 
+// M5_PER mate-in-5 puzzles of a set: the tables say mate in 5, the move search agrees (no faster mate), at most
+// MAX_FIRST first moves, nothing hanging and no capture as a first move, every equal longest defence kept, and the
+// tree small enough. `taken`: the positions already in the set's file (the 1-3 move puzzles).
+async function buildM5(set, solver, taken, tries) {
+  const rand = seeded(set.id + ':m5'), seen = new Set(taken), puzzles = [];
+  let disagree = 0;
+  for (let i = 0; i < tries && puzzles.length < M5_PER; i++) {
+    if (i && i % 20000 === 0 && process.env.MAKRUK_PROGRESS) console.log(set.id + ' m5: ' + i + ' tries, ' + puzzles.length);
+    const { ps, attacker } = randomPosition(set, rand);
+    if (hanging(ps)) continue;
+    if (await tableMate(ps, attacker, set) !== M5) continue;
+    const fen = M.fen({ pieces: ps, turn: attacker });
+    if (seen.has(fen)) continue;
+    seen.add(fen);
+    if (solver.depth(ps, attacker, M5) !== M5) { disagree++; continue; }
+    const tree = solver.tree(ps, attacker, M5, true);
+    solver.clear();
+    if (Object.keys(tree).length > MAX_FIRST || !plain(ps, tree) || JSON.stringify(tree).length > M5_BYTES) continue;
+    puzzles.push({ mate: M5, fen, tree });
+  }
+  if (disagree) throw Error(set.id + ' m5: ' + disagree + ' positions where the tables and the move search disagree');
+  return puzzles;
+}
+
 // puzzle/sets.js: every set with a file of at least MIN_SET puzzles, with its counts by mate count.
 function writeIndex() {
   const sets = [];
@@ -279,12 +315,15 @@ function writeIndex() {
     if (list.length < MIN_SET) continue;
     const count = {};
     MATES.forEach(n => { count[n] = list.filter(p => p.mate === n).length; });
+    const m5 = list.filter(p => p.mate === M5).length;
+    if (m5) count[M5] = m5;
     sets.push({ id: s.id, label: s.label, attack: s.attack, defend: s.defend, on: s.defend.length < 2, count });
   }
   const body = '/* Generated by scripts/build-mate-puzzles.cjs — do not edit by hand.\n' +
     ' * The piece sets of the puzzle page; each set\'s puzzles are in puzzle/sets/<id>.json:\n' +
-    ' * [{mate, fen, tree}], tree: every move that mates in the moves left → "#" (mate) or {r: the defence, n: the next node}.\n' +
-    ' * on: in the default choice. count: puzzles by mate count. */\n' +
+    ' * [{mate, fen, tree}], tree: every move that mates in the moves left → "#" (mate) or {r: the defence, n: the next node}\n' +
+    ' * (mate in 5: r and n may be lists of equally long defences, one played at random).\n' +
+    ' * on: in the default choice. count: puzzles by mate count (5: only the sets with mate-in-5 puzzles). */\n' +
     '(function (root) {\n  var data = ' + JSON.stringify({ sets }) + ';\n' +
     "  if (typeof module === 'object' && module.exports) module.exports = data;\n  if (root) root.MakrukPuzzleSets = data;\n" +
     "})(typeof window !== 'undefined' ? window : null);\n";
@@ -292,22 +331,42 @@ function writeIndex() {
   return sets;
 }
 
-async function main(ids) {
+// A set's file as it is now ([] when there is none).
+function readSet(id) {
+  const f = path.join(out, id + '.json');
+  return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : [];
+}
+
+async function main(args) {
+  const m5 = args.includes('--m5'), ids = args.filter(a => a !== '--m5');
   loadTables();
   fs.mkdirSync(out, { recursive: true });
   const served = await localTables(), solver = createSolver(), report = [];
   for (const set of SETS) {
     if (ids.length && !ids.includes(set.id)) continue;
+    if (m5 && !M5_SETS.includes(set.id)) continue;
     if (set.local && !(served && served.includes(tableName(set)))) { report.push(set.id + ' skipped (no local table ' + tableName(set) + ')'); continue; }
-    const puzzles = await buildSet(set, solver, set.search ? 400000 : set.searchFirst ? 40000 : set.local ? 3000000 : 1500000);
+    const old = readSet(set.id);
+    let puzzles;
+    if (m5) {
+      // The 1-3 move puzzles stay as they are (the levels point at them by index); the mate-in-5 ones are replaced.
+      const keep = old.filter(p => p.mate !== M5);
+      const made = await buildM5(set, solver, keep.map(p => p.fen), set.local ? 400000 : 200000);
+      if (made.length < M5_PER) throw Error(set.id + ' m5: only ' + made.length + ' of ' + M5_PER + ' puzzles found');
+      puzzles = keep.concat(made);
+      report.push(set.id + ' m5 ' + made.length);
+    } else {
+      puzzles = (await buildSet(set, solver, set.search ? 400000 : set.searchFirst ? 40000 : set.local ? 3000000 : 1500000))
+        .concat(old.filter(p => p.mate === M5));
+      report.push(set.id + ' ' + MATES.map(n => puzzles.filter(p => p.mate === n).length).join('/'));
+    }
     fs.writeFileSync(path.join(out, set.id + '.json'), JSON.stringify(puzzles));
-    report.push(set.id + ' ' + MATES.map(n => puzzles.filter(p => p.mate === n).length).join('/'));
     console.log(report[report.length - 1]);
   }
   const sets = writeIndex();
   const bytes = sets.reduce((a, s) => a + fs.statSync(path.join(out, s.id + '.json')).size, 0);
-  console.log('puzzle/sets.js written: ' + sets.length + ' sets, ' + sets.reduce((a, s) => a + MATES.reduce((b, n) => b + s.count[n], 0), 0) + ' puzzles, ' + Math.round(bytes / 1024) + ' KB (' + report.join(', ') + ').');
+  console.log('puzzle/sets.js written: ' + sets.length + ' sets, ' + sets.reduce((a, s) => a + COUNTS.reduce((b, n) => b + (s.count[n] || 0), 0), 0) + ' puzzles, ' + Math.round(bytes / 1024) + ' KB (' + report.join(', ') + ').');
 }
 
-module.exports = { SETS, MIN_SET, tableName, hanging, plain, createSolver, randomPosition, seeded, LOCAL, colours, mateSquares, parity };
+module.exports = { SETS, MIN_SET, M5, M5_SETS, M5_PER, M5_REPLIES, tableName, hanging, plain, createSolver, randomPosition, seeded, LOCAL, colours, mateSquares, parity };
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.error(e.message || e); process.exit(1); });

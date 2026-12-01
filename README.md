@@ -7,7 +7,7 @@
 | หน้าหลัก | [natstpt.github.io/makrukthai](https://natstpt.github.io/makrukthai/) | ทางเข้าบทเรียน เล่นกับ AI และโจทย์รุกจน |
 | บทเรียน | [/learn](https://natstpt.github.io/makrukthai/learn) | 59 บท ตั้งแต่รู้จักกระดานจนถึงไล่ปลายกระดานและเล่นจริง |
 | เล่นกับ AI | [/ai](https://natstpt.github.io/makrukthai/ai) | AI 6 ระดับ พร้อมหน้าวิเคราะห์การเดินหลังจบเกม |
-| โจทย์รุกจน | [/puzzle](https://natstpt.github.io/makrukthai/puzzle) | โจทย์จนใน 1–3 ตาจากตารางท้ายเกม ชุดละ 10 ข้อ ครูกรองจำนวนตาและชุดหมากได้ (ปุ่มเฟือง) |
+| โจทย์รุกจน | [/puzzle](https://natstpt.github.io/makrukthai/puzzle) | โจทย์จนใน 1–3 ตา และ 5 ตา (100 ข้อ บทที่ยากที่สุด) จากตารางท้ายเกม ชุดละ 10 ข้อ ครูกรองจำนวนตาและชุดหมากได้ (ปุ่มเฟือง) |
 | ถอดหมาก | [/editor.html?analysis=1](https://natstpt.github.io/makrukthai/editor.html?analysis=1) | ให้ AI วิเคราะห์ตำแหน่งใดก็ได้ |
 | ตั้งหมาก | [/editor.html](https://natstpt.github.io/makrukthai/editor.html) | วางหมากเพื่อสอน แล้วทดลองเดินทั้งสองฝ่าย |
 | เล่น 2 คน | [/editor.html?play=2](https://natstpt.github.io/makrukthai/editor.html?play=2) | เล่นกันสองคนในเครื่องเดียว พร้อมระบบนับตามกติกา |
@@ -153,7 +153,7 @@ for f in tests/*.test.cjs; do node "$f" || echo "FAIL $f"; done
 | `page-top.css` | แถวหัวของหน้าบทเรียนและหน้า AI แบบเดียวกับหน้าโจทย์: ← กลับหน้าหลัก ชื่อหน้า ปุ่มเพลงและเสียง |
 | `credits.html` · `credits.js` · `credits.css` | เครดิตและแหล่งที่มาของทั้งเว็บ เขียนที่เดียว หน้าแรกและหน้าบทเรียนโหลดมาแสดงตอนกดเปิด |
 | `learn/index.html` | หน้าบทเรียนทั้งหมด (HTML, CSS และโค้ดของบทเรียนอยู่ในไฟล์เดียว) ใช้ `<base href="../">` จึงโหลดไฟล์จากรากเว็บ |
-| `puzzle/` | หน้าโจทย์รุกจน: `index.html` + `puzzle.js` (หน้าจอ), `puzzle-core.js` (เลือกโจทย์ ตรวจตา เหตุผลเมื่อเดินผิด) และ `sets.js` + `sets/<ชุด>.json` (โจทย์แยกไฟล์ตามชุด โหลดเฉพาะชุดที่เล่น) **สร้างอัตโนมัติ** ด้วย `node scripts/build-mate-puzzles.cjs` ชุดที่ฝ่ายรับมีหมากหลายชุดสร้างจากตารางในเครื่อง (`tablebase-local/`) ต้องเปิด `makruk-tb serve` ก่อน ขึ้นเว็บเฉพาะโจทย์ ไม่ขึ้นตาราง · แผนที่ด่าน: `levels.js` (80 ด่าน 8 บท ด่านละ 10 ข้อ) **สร้างอัตโนมัติ** ด้วย `node scripts/build-puzzle-levels.cjs` (ต้องสร้างใหม่ทุกครั้งที่สร้างโจทย์ใหม่) และ `progress.js` (ดาว ด่านที่เปิด ยศ เก็บในเครื่อง) |
+| `puzzle/` | หน้าโจทย์รุกจน: `index.html` + `puzzle.js` (หน้าจอ), `puzzle-core.js` (เลือกโจทย์ ตรวจตา เหตุผลเมื่อเดินผิด) และ `sets.js` + `sets/<ชุด>.json` (โจทย์แยกไฟล์ตามชุด โหลดเฉพาะชุดที่เล่น) **สร้างอัตโนมัติ** ด้วย `node scripts/build-mate-puzzles.cjs` ชุดที่ฝ่ายรับมีหมากหลายชุดสร้างจากตารางในเครื่อง (`tablebase-local/`) ต้องเปิด `makruk-tb serve` ก่อน ขึ้นเว็บเฉพาะโจทย์ ไม่ขึ้นตาราง · โจทย์จนใน 5 ตาสร้างแยกด้วย `node scripts/build-mate-puzzles.cjs --m5` (10 ชุด ชุดละ 10 ข้อ เก็บในไฟล์ชุดเดิม ไม่แตะโจทย์ 1–3 ตา ถ้าเปิด `makruk-tb serve` ไว้ที่ port อื่นให้ตั้ง `MAKRUK_TB_URL`) · แผนที่ด่าน: `levels.js` (90 ด่าน 9 บท ด่านละ 10 ข้อ บทที่ 9 จนใน 5 ตา) **สร้างอัตโนมัติ** ด้วย `node scripts/build-puzzle-levels.cjs` (ต้องสร้างใหม่ทุกครั้งที่สร้างโจทย์ใหม่) และ `progress.js` (ดาว ด่านที่เปิด ยศ เก็บในเครื่อง) |
 | `editor.html` · `editor.js` · `editor.css` | หน้าตั้งหมาก, เล่น 2 คน, เล่นกับ AI, ถอดหมาก และวิเคราะห์การเดิน |
 | `ai/index.html` | หน้า /ai **สร้างอัตโนมัติ** จาก `editor.html` ด้วย `scripts/build-ai-page.cjs` ห้ามแก้ด้วยมือ |
 

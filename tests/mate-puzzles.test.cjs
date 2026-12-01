@@ -4,6 +4,7 @@
 // tables; its tree takes every move that mates as fast or faster (no right move is called wrong) and answers with a
 // longest defence. The sets made from the tables on the author's computer only (tablebase-local/) are checked against
 // those tables when the local server (makruk-tb serve) is running; elsewhere, as on GitHub, by the move search alone.
+// The mate-in-5 puzzles (the hardest chapter) may keep several equally long defences at a node: each is checked.
 // Also puzzle/sets.js, the page's rules (puzzle/puzzle-core.js) and the links between the site's pages.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -56,12 +57,18 @@ function checkNode(ps, side, left, node, where) {
     if (hit === '#') { assert.equal(R.gameStatus(after, other(side)).state, 'checkmate', where + ' ' + k + ' mates'); continue; }
     assert.notEqual(R.gameStatus(after, other(side)).state, 'checkmate', where + ' ' + k + ' is not mate, so it has a reply');
     const replies = R.legalMoves(after, other(side));
-    const r = replies.find(x => key(x) === hit.r);
-    assert(r, where + ' ' + k + ': the reply ' + hit.r + ' is legal');
-    const next = R.applyMove(after, r.from, r.to), got = depth(next, side, left - 1);
     const longest = Math.max(...replies.map(x => depth(R.applyMove(after, x.from, x.to), side, left - 1)));
-    assert.equal(got, longest, where + ' ' + k + ': ' + hit.r + ' holds out longest');
-    checkNode(next, side, got, hit.n, where + ' ' + k + ' ' + hit.r);
+    const many = Array.isArray(hit.r), rs = many ? hit.r : [hit.r], ns = many ? hit.n : [hit.n];
+    if (many) {
+      assert(rs.length >= 2 && rs.length <= B.M5_REPLIES && ns.length === rs.length && new Set(rs).size === rs.length, where + ' ' + k + ': 2 to ' + B.M5_REPLIES + ' different defences, each with its node');
+    }
+    rs.forEach((reply, j) => {
+      const r = replies.find(x => key(x) === reply);
+      assert(r, where + ' ' + k + ': the reply ' + reply + ' is legal');
+      const next = R.applyMove(after, r.from, r.to), got = depth(next, side, left - 1);
+      assert.equal(got, longest, where + ' ' + k + ': ' + reply + ' holds out longest');
+      checkNode(next, side, got, ns[j], where + ' ' + k + ' ' + reply);
+    });
   }
 }
 
@@ -75,7 +82,8 @@ for (const s of DATA.sets) {
   const f = path.join(root, 'puzzle', 'sets', s.id + '.json');
   bytes += fs.statSync(f).size;
   files[s.id] = JSON.parse(fs.readFileSync(f, 'utf8'));
-  for (const n of [1, 2, 3]) assert.equal(files[s.id].filter(p => p.mate === n).length, s.count[n], s.id + ': sets.js counts its mate-in-' + n + ' puzzles');
+  for (const n of [1, 2, 3, 5]) assert.equal(files[s.id].filter(p => p.mate === n).length, s.count[n] || 0, s.id + ': sets.js counts its mate-in-' + n + ' puzzles');
+  assert(!('5' in s.count) || s.count[5] > 0, s.id + ': a mate-in-5 count only where there are some');
   assert.deepEqual(files[s.id].map(p => p.mate), files[s.id].map(p => p.mate).sort(), s.id + ': its file is in mate order');
   assert.equal(s.on, s.defend.length < 2, s.id + ': chosen by default unless the defender has two pieces');
   const def = B.SETS.find(x => x.id === s.id);
@@ -91,7 +99,7 @@ const fens = new Set(), forLocal = [];
 const count = {};
 for (const p of ALL) {
   const where = p.set + ' ' + p.fen, set = B.SETS.find(s => s.id === p.set);
-  assert([1, 2, 3].includes(p.mate), where + ': mate in 1, 2 or 3');
+  assert([1, 2, 3, 5].includes(p.mate), where + ': mate in 1, 2, 3 or 5');
   assert(!fens.has(p.fen), where + ': no puzzle twice'); fens.add(p.fen);
   const st = M.parse(p.fen), ps = st.pieces, side = st.turn;
   assert.equal(M.validate(st), '', where + ': a legal position');
@@ -107,7 +115,7 @@ for (const p of ALL) {
   // The tables (the local ones further down), then the move search.
   if (set.local) forLocal.push({ ps, side, mate: p.mate, where });
   else if (!set.search) assert.deepEqual(set.defend.length ? T.result(ps, side) : { res: 'win', n: T.value(ps) }, { res: 'win', n: p.mate }, where + ': the tables say mate in ' + p.mate);
-  assert.equal(depth(ps, side, 3), p.mate, where + ': the move search finds mate in exactly ' + p.mate);
+  assert.equal(depth(ps, side, p.mate), p.mate, where + ': the move search finds mate in exactly ' + p.mate);
   assert(Object.keys(p.tree).length <= 2, where + ': at most two first moves mate in time');
   checkNode(ps, side, p.mate, p.tree, where);
   // The corner sets: the lone king in a 3x3 corner, the promoted pawns' colours, and where the king is mated.
@@ -125,15 +133,23 @@ for (const p of ALL) {
     }
   }
   // The local sets' quality rule: nothing hanging, and no first move of the solution a capture.
-  if (set.local || set.search) {
+  if (set.local || set.search || p.mate === 5) {
     assert(!B.hanging(ps), where + ': no piece hangs');
     assert(Object.keys(p.tree).every(k => !ps.some(x => C.square(x.at) === k.slice(2))), where + ': the first move takes nothing');
   }
   count[p.set + p.mate] = (count[p.set + p.mate] || 0) + 1;
-  if (memo.size > 2e6) memo.clear();
+  if (memo.size > 2e6 || p.mate === 5) memo.clear();
 }
 for (const s of DATA.sets) assert(files[s.id].length >= 10, s.id + ': at least ten puzzles');
 for (const n of [1, 2, 3]) assert(ALL.filter(p => p.mate === n).length >= 100, 'plenty of mate-in-' + n + ' puzzles');
+// Mate in 5: M5_PER puzzles in each of the build script's mate-in-5 sets (100 in all), lone kings and one defender.
+const five = ALL.filter(p => p.mate === 5);
+assert.equal(five.length, 100, '100 mate-in-5 puzzles');
+assert.deepEqual(DATA.sets.filter(s => s.count[5]).map(s => s.id).sort(), B.M5_SETS.slice().sort(), 'mate in 5 in the sets the build script names');
+for (const id of B.M5_SETS) assert.equal(DATA.sets.find(s => s.id === id).count[5], B.M5_PER, id + ': ' + B.M5_PER + ' mate-in-5 puzzles');
+assert([0, 1].every(g => B.M5_SETS.some(id => DATA.sets.find(s => s.id === id).defend.length === g)), 'mate in 5 against a lone king and against one piece');
+const choice = five.find(p => JSON.stringify(p.tree).includes('"r":['));
+assert(choice, 'some mate-in-5 defence has a choice of replies');
 assert(ALL.some(p => M.parse(p.fen).turn === 'black') && ALL.some(p => M.parse(p.fen).turn === 'white'), 'both colours attack');
 assert([0, 1, 2].every(g => DATA.sets.some(s => s.defend.length === g)), 'sets in all three groups of the settings');
 
@@ -141,6 +157,7 @@ assert([0, 1, 2].every(g => DATA.sets.some(s => s.defend.length === g)), 'sets i
 let seed = 9;
 const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) / 16777216; };
 const all = { mates: [1, 2, 3], sets: ids };
+const upTo3 = ALL.filter(p => p.mate <= 3).length;
 const plan = C.plan(DATA, all, rnd);
 assert.deepEqual(plan.map(p => p.mate), [1, 1, 1, 1, 2, 2, 2, 2, 3, 3], 'by default: 4 × mate in 1, 4 × in 2, 2 × in 3, easy first');
 assert.equal(new Set(plan.map(p => p.set + p.mate + ':' + p.i)).size, 10, 'no puzzle twice in a set');
@@ -156,7 +173,15 @@ if (nn) {
   const few = C.plan(DATA, { mates: [1, 3], sets: ['nn'] }, rnd);
   assert.equal(few.length, Math.min(10, ALL.filter(p => p.set === 'nn' && [1, 3].includes(p.mate)).length), 'topped up from the other count');
 }
-assert.equal(C.available(DATA, all), ALL.length);
+assert.equal(C.available(DATA, all), upTo3);
+assert.equal(C.available(DATA, { mates: [1, 2, 3, 5], sets: ids }), ALL.length);
+assert.equal(C.available(DATA, { mates: [5], sets: ids }), 100, 'the teacher can pick all 100 mate-in-5 puzzles');
+assert(C.plan(DATA, { mates: [5], sets: ['r', 'rm-r'] }, rnd).every(p => p.mate === 5 && ['r', 'rm-r'].includes(p.set)), 'mate in 5 of the chosen piece sets only');
+// The endless levels ask for their own shares: 2 x mate in 1, 3 x in 2, 3 x in 3, 2 x in 5.
+assert.deepEqual(C.plan(DATA, { mates: [1, 2, 3, 5], sets: ids, want: [2, 3, 3, 2] }, rnd).map(p => p.mate), [1, 1, 2, 2, 2, 3, 3, 3, 5, 5], 'shares asked for');
+const pageJs = fs.readFileSync(path.join(root, 'puzzle', 'puzzle.js'), 'utf8');
+assert(pageJs.includes('mates: [1, 2, 3, 5], sets: ALL_SETS, want: ENDLESS') && pageJs.includes('ENDLESS = [2, 3, 3, 2]'), 'endless levels: 2 of each 10 a mate in 5');
+assert(pageJs.includes('[1, 2, 3, 5].map(function (n)'), 'the settings offer mate in 5');
 
 // ---- puzzle-core: moves ----
 {
@@ -173,6 +198,38 @@ assert.equal(C.available(DATA, all), ALL.length);
   let ps = st.pieces;
   line.forEach(m => { ps = R.applyMove(ps, m.from, m.to); });
   assert.equal(R.gameStatus(ps, other(st.turn)).state, 'checkmate', 'the book line ends in mate');
+}
+{
+  // Mate in 5 with a choice of defences: step() plays each of them (picked by random()), and line() the first.
+  const st = M.parse(choice.fen);
+  let node = choice.tree, found = false;
+  // Walk the book line to the first node with several replies.
+  while (node && !found) {
+    const k = Object.keys(node)[0], hit = node[k];
+    if (hit === '#') break;
+    if (Array.isArray(hit.r)) {
+      const seen = new Set();
+      hit.r.forEach((reply, j) => {
+        const res = C.step(node, C.fromKey(k), () => (j + 0.5) / hit.r.length);
+        assert(res.ok && key(res.reply) === reply && res.node === hit.n[j], 'step() plays defence ' + j + ' with its own node');
+        seen.add(key(res.reply));
+      });
+      assert.equal(seen.size, hit.r.length, 'every defence can come up');
+      found = true;
+    } else node = hit.n;
+  }
+  assert(found, 'the book line meets the choice of defences');
+  const line5 = C.line(choice.tree);
+  assert.equal(line5.length, 9, 'the book line of mate in 5: five moves and four replies');
+  let q = st.pieces;
+  line5.forEach(m => { q = R.applyMove(q, m.from, m.to); });
+  assert.equal(R.gameStatus(q, other(st.turn)).state, 'checkmate', 'the mate-in-5 book line ends in mate');
+  // A wrong first move in a mate in 5 is answered in time (refute's search keeps its answers).
+  for (const p of five.slice(0, 10)) {
+    const s5 = M.parse(p.fen), bad5 = R.legalMoves(s5.pieces, s5.turn).find(m => !p.tree[key(m)]);
+    const t0 = Date.now(), why5 = C.refute(R.applyMove(s5.pieces, bad5.from, bad5.to), s5.turn, 5), ms = Date.now() - t0;
+    assert(why5.text && ms < 15000, p.set + ' ' + p.fen + ': a wrong move in a mate in 5 gets its reason in time (' + ms + ' ms)');
+  }
 }
 {
   // A move that stalemates is named so (the first such move among the puzzles).
